@@ -20,18 +20,25 @@ xcrun swiftc -O -swift-version 5 -parse-as-library -target x86_64-apple-macos12.
 cp "$OT_ROOT/App/Info.plist" "$app/Contents/Info.plist"
 cp "$OT_ROOT/App/Overtime.icns" "$app/Contents/Resources/Overtime.icns"
 cp -R "$OT_ROOT/lib" "$OT_ROOT/scripts" "$OT_ROOT/bin" "$app/Contents/Resources/overtime/"
+# The scripts report this version (ot-sdk report) once the app installed them.
+plutil -extract CFBundleShortVersionString raw "$OT_ROOT/App/Info.plist" > "$app/Contents/Resources/overtime/lib/VERSION"
 rm -f -- "$app/Contents/Resources/overtime/scripts/build-app.sh"
 find "$app" -name .DS_Store -delete
 codesign --force --sign - "$app"
 ot_info "built $app"
 
 # --zip additionally packs the app for a release download. The archive goes to
-# releases/, away from build/, so unpacking it never collides with the built app.
+# releases/, away from build/, so unpacking it never collides with the built app. Its
+# SHA-256 checksum and the commit it was built from belong in the release notes.
 if [[ ${1:-} == --zip ]]; then
     version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
     mkdir -p "$OT_ROOT/releases"
     zip="$OT_ROOT/releases/Overtime-$version.zip"
-    rm -f -- "$zip"
+    rm -f -- "$zip" "$zip.sha256"
     ditto -c -k --keepParent "$app" "$zip"
+    ( cd "$OT_ROOT/releases" && shasum -a 256 "${zip:t}" ) > "$zip.sha256"
+    commit=$(git -C "$OT_ROOT" rev-parse HEAD 2>/dev/null) || commit=unknown
+    git -C "$OT_ROOT" diff --quiet HEAD 2>/dev/null || commit+=" plus uncommitted changes"
     ot_info "packed $zip"
+    ot_info "sha256 $(cut -d' ' -f1 "$zip.sha256"), built from commit $commit"
 fi

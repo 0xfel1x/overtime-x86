@@ -40,10 +40,16 @@ final class SetupModel: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var log = ""
     @Published var result: SetupResult?
-    /// The Xcode prepared earlier, and whether the newer SDK is switched on in it.
-    @Published var prepared: (name: String, sdkVersion: String, active: Bool)?
-    /// Why the last attempt to switch failed.
+    /// State of the SDKs in the prepared Xcode, as `ot-sdk status --json` reports it.
+    @Published var diagnosis: Diagnosis?
+    /// What runs right now from the status area (switching, test build, repair).
+    @Published var operation: String?
+    /// True once an operation has taken long enough to offer stopping it.
+    @Published var canCancelOperation = false
+    /// Why the last switch, test build or repair failed.
     @Published var switchError: String?
+    /// What `ot-sdk repair` would do, shown for review before anything changes.
+    @Published var repairPlan: [String]?
 
     /// Called with every finished output line (used by the command-line mode).
     var onLine: ((String) -> Void)?
@@ -61,6 +67,10 @@ final class SetupModel: ObservableObject {
     private var process: Process?
     private var cancelled = false
     private var pending = ""
+    private var operationProcess: Process?
+    private var runID = ""
+    private var statusRunning = false
+    private var statusAgain = false
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -83,12 +93,14 @@ final class SetupModel: ObservableObject {
         system = os
         recommendedBase = BaseXcode.recommended(for: os)
 
+        Inspector.overtimeHome = home.path
         fetcher = XcodeFetcher(workFolder: home.appendingPathComponent("Xcode-download"))
         fetcher.onReady = { [weak self] url in self?.add([url]) }
         fetcherChanges = fetcher.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
     var isRunning: Bool { phase == .running }
+    var isOperating: Bool { operation != nil }
 
     /// A reason why the current pair cannot be used, if any.
     var problem: String? {
@@ -131,7 +143,7 @@ final class SetupModel: ObservableObject {
     }
 
     var canStart: Bool {
-        !isRunning && !fetcher.isBusy && !isAppleSilicon && host != nil && newer != nil && problem == nil
+        !isRunning && !isOperating && !fetcher.isBusy && !isAppleSilicon && host != nil && newer != nil && problem == nil
     }
 
     // MARK: Switching the SDK on and off
@@ -155,55 +167,144 @@ final class SetupModel: ObservableObject {
         env["OT_PATCHED_XCODE"] ?? env["OT_XCODE_CLONE"]
     }
 
-    func refreshPrepared() {
-        let env = readEnv()
-        guard let xcode = Self.preparedXcode(in: env), let sdk = env["OT_SDK"], let version = env["OT_SDK_VERSION"],
-              FileManager.default.fileExists(atPath: xcode) else {
-            prepared = nil
-            return
-        }
-        let link = "\(xcode)/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX\(version).sdk"
-        let active = (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == sdk
-        prepared = (URL(fileURLWithPath: xcode).deletingPathExtension().lastPathComponent, version, active)
+    /// The scripts that come with this app, so they always match it; the copy in
+    /// Overtime's folder otherwise.
+    private func scriptURL(_ name: String) -> URL {
+        let bundled = Bundle.main.resourceURL?.appendingPathComponent("overtime/scripts/\(name)")
+        return bundled.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+            ?? home.appendingPathComponent("scripts/\(name)")
     }
 
-    /// Switches the SDK link and the name of the prepared Xcode with
-    /// scripts/sdk-switch.sh, taken from this app so it is always the current one.
-    func setSDK(active: Bool) {
-        switchError = nil
-        let bundled = Bundle.main.resourceURL?.appendingPathComponent("overtime/scripts/sdk-switch.sh")
-        let script = bundled.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-            ?? home.appendingPathComponent("scripts/sdk-switch.sh")
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        task.arguments = [script.path, active ? "on" : "off"]
+    private func scriptEnvironment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         env["OT_HOME"] = home.path
         env.removeValue(forKey: "OT_ROOT")
-        task.environment = env
+        return env
+    }
+
+    /// Runs `ot-sdk` (scripts/sdk-switch.sh) away from the main thread and hands
+    /// its exit status and output to `completion` on the main thread.
+    @discardableResult
+    private func runSwitch(_ arguments: [String], completion: @escaping (Int32, String) -> Void) -> Process? {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        task.arguments = [scriptURL("sdk-switch.sh").path] + arguments
+        task.environment = scriptEnvironment()
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = pipe
         task.standardInput = FileHandle.nullDevice
         do {
             try task.run()
-            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            task.waitUntilExit()
-            if task.terminationStatus != 0 {
-                let reason = output.split(separator: "\n").last.map(String.init) ?? ""
-                switchError = "Could not switch: " + reason.replacingOccurrences(of: "overtime: ", with: "")
-            }
         } catch {
-            switchError = "Could not switch: \(error.localizedDescription)"
+            completion(-1, "overtime: \(error.localizedDescription)")
+            return nil
         }
-        refreshPrepared()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            let output = String(decoding: data, as: UTF8.self)
+            DispatchQueue.main.async { completion(task.terminationStatus, output) }
+        }
+        return task
+    }
+
+    // MARK: Status, switching, test build and repair
+
+    /// Reads the state again. A request while one runs is answered by one more run.
+    func refreshStatus() {
+        guard !statusRunning else {
+            statusAgain = true
+            return
+        }
+        statusRunning = true
+        runSwitch(["status", "--json"]) { [weak self] _, output in
+            guard let self else { return }
+            self.statusRunning = false
+            self.diagnosis = Diagnosis.decode(Data(output.utf8))
+            if self.statusAgain {
+                self.statusAgain = false
+                self.refreshStatus()
+            } else if self.diagnosis?.state == .busy {
+                // Another process is changing something; look again shortly.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.refreshStatus() }
+            }
+        }
+    }
+
+    /// Runs one change through `ot-sdk`. The window stays usable; after a while the
+    /// change can be stopped, and the script then undoes what it did so far. Only
+    /// one change runs at a time, until its process has really ended.
+    private func perform(_ title: String, _ arguments: [String], then: ((Int32, String) -> Void)? = nil) {
+        guard !isOperating, !isRunning else { return }
+        switchError = nil
+        operation = title
+        canCancelOperation = false
+        operationProcess = runSwitch(arguments) { [weak self] status, output in
+            guard let self else { return }
+            self.operationProcess = nil
+            self.operation = nil
+            self.canCancelOperation = false
+            if status != 0 {
+                let reason = output.split(separator: "\n").last { $0.hasPrefix("overtime: ") }
+                    ?? output.split(separator: "\n").last ?? ""
+                self.switchError = "\(title.replacingOccurrences(of: "…", with: "")) did not work: "
+                    + reason.replacingOccurrences(of: "overtime: ", with: "")
+            }
+            then?(status, output)
+            self.refreshStatus()
+        }
+        let process = operationProcess
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, self.operationProcess === process, process != nil else { return }
+            self.canCancelOperation = true
+        }
+    }
+
+    /// Stops the running change; its script undoes what it changed so far.
+    func cancelOperation() {
+        guard let process = operationProcess, process.isRunning else { return }
+        for pid in descendants(of: process.processIdentifier).reversed() { kill(pid, SIGTERM) }
+        process.terminate()
+    }
+
+    /// Adds the SDKs to the prepared Xcode or takes them out (`ot-sdk on|off`).
+    func setSDK(active: Bool) {
+        perform(active ? "Switching on…" : "Switching off…", [active ? "on" : "off"])
+    }
+
+    /// Builds and runs small test programs with the SDK (`ot-sdk verify`).
+    func verify() {
+        perform("Running a test build…", ["verify"])
+    }
+
+    /// Asks what a repair would do, for review before anything changes.
+    func reviewRepair() {
+        guard !isOperating else { return }
+        runSwitch(["repair", "--dry-run"]) { [weak self] _, output in
+            let lines = output.split(separator: "\n").map { line -> String in
+                line.hasPrefix("- ") ? String(line.dropFirst(2)) : String(line)
+            }
+            self?.repairPlan = lines.filter { !$0.isEmpty }
+        }
+    }
+
+    func repair() {
+        repairPlan = nil
+        perform("Repairing…", ["repair"])
+    }
+
+    /// Goes back to the SDK set used before the last setup (`ot-sdk rollback`).
+    func rollback() {
+        repairPlan = nil
+        perform("Going back to the earlier SDK…", ["rollback"])
     }
 
     // MARK: Choosing the Xcodes
 
     func autodetect() {
-        refreshPrepared()
+        refreshStatus()
         let found = Inspector.findInstalled()
         // Prefer an untouched Xcode; fall back to one Overtime prepared earlier.
         // A separate copy left by a version before 3.0 then stays unused.
@@ -284,11 +385,14 @@ final class SetupModel: ObservableObject {
         log = ""
         result = nil
         notice = nil
+        // The new SDK set gets a name of its own; the set in use stays until the
+        // third step has checked the new one.
+        runID = "app-\(Int(Date().timeIntervalSince1970))-\(ProcessInfo.processInfo.processIdentifier)"
         steps = [
             SetupStep(id: "sdk", title: "Copy the SDKs", script: "make-sdk.sh"),
             SetupStep(id: "toolchain", title: "Install the matching Swift compiler", script: "install-toolchain.sh"),
+            SetupStep(id: "ide", title: "Add the SDKs to Xcode and test a build", script: "patch-xcode.sh"),
             SetupStep(id: "config", title: "Write the project settings", script: "make-xcconfig.sh"),
-            SetupStep(id: "ide", title: "Prepare Xcode for the new SDK", script: "patch-xcode.sh"),
         ]
         phase = .running
         do {
@@ -341,6 +445,7 @@ final class SetupModel: ObservableObject {
         env["OT_HOME"] = home.path
         env["OT_HOST_XCODE"] = host.url.path
         env["OT_NEW_XCODE"] = newer.url.path
+        env["OT_RUN_ID"] = runID
         env.removeValue(forKey: "OT_ROOT")
         task.environment = env
         let pipe = Pipe()
@@ -389,7 +494,7 @@ final class SetupModel: ObservableObject {
 
     private func finish(success: Bool) {
         phase = success ? .done : .failed
-        refreshPrepared()
+        refreshStatus()
         if success {
             result = loadResult()
             // The Xcode Overtime unpacked itself is only a source for the SDK copy.

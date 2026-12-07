@@ -15,8 +15,8 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let prepared = model.prepared, !model.isRunning {
-                SwitchView(prepared: prepared, error: model.switchError) { model.setSDK(active: $0) }
+            if let diagnosis = model.diagnosis, diagnosis.setUp, !model.isRunning {
+                StatusView(model: model, diagnosis: diagnosis)
             }
 
             if let result = model.result {
@@ -202,32 +202,162 @@ private struct SlotView: View {
     }
 }
 
-/// On/off switch for the newer SDK in the Xcode prepared earlier.
-private struct SwitchView: View {
-    let prepared: (name: String, sdkVersion: String, active: Bool)
-    let error: String?
-    let set: (Bool) -> Void
+/// The prepared Xcode and its SDK, as the scripts report it, with the switch, a
+/// test build and, when something is wrong, a repair to review first.
+private struct StatusView: View {
+    @ObservedObject var model: SetupModel
+    let diagnosis: Diagnosis
 
     var body: some View {
         GroupBox {
-            Toggle(isOn: Binding(get: { prepared.active }, set: set)) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Overtime-patch").font(.headline)
-                    Text("Use this toggle to switch off Overtime patches if something doesn't work the way it should. If toggled off, Xcode behaves the same way as it would without the patch.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Restart Xcode after switching.").font(.caption).foregroundStyle(.secondary)
-                    if let error {
-                        Text(error).font(.caption).foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(diagnosis.combination).font(.title3.bold())
+                        Label(stateTitle, systemImage: stateIcon)
+                            .foregroundStyle(stateColor)
+                        Text(lastTest).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if diagnosis.state == .broken {
+                        Button("Review Repair…") { model.reviewRepair() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(model.isOperating)
+                    } else if diagnosis.state != .busy {
+                        Toggle("Use the newer SDK", isOn: Binding(get: { diagnosis.linked },
+                                                                  set: { model.setSDK(active: $0) }))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .disabled(model.isOperating)
                     }
                 }
+
+                Text(explanation)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ForEach(Array(diagnosis.problems.prefix(3))) { check in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Label("\(check.title): \(check.detail)",
+                              systemImage: check.status == .fail ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(check.status == .fail ? Color.red : Color.orange)
+                        // "ot-sdk repair" is the Review Repair button here.
+                        if !check.action.isEmpty, !check.action.hasPrefix("ot-sdk repair") {
+                            Text(check.action).font(.caption).foregroundStyle(.secondary).padding(.leading, 22)
+                        }
+                    }
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                }
+
+                HStack(spacing: 10) {
+                    if let operation = model.operation {
+                        ProgressView().controlSize(.small)
+                        Text(operation).font(.callout).foregroundStyle(.secondary)
+                        if model.canCancelOperation {
+                            Button("Stop") { model.cancelOperation() }.controlSize(.small)
+                        }
+                    } else if diagnosis.state != .busy {
+                        Button("Test Build") { model.verify() }.controlSize(.small)
+                    }
+                }
+
+                if let error = model.switchError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
             }
-            .toggleStyle(.switch)
             .padding(4)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .sheet(isPresented: Binding(get: { model.repairPlan != nil }, set: { if !$0 { model.repairPlan = nil } })) {
+            RepairSheet(plan: model.repairPlan ?? [], previousSet: diagnosis.sdk.previousSet, model: model)
+        }
+    }
+
+    private var stateTitle: String {
+        switch diagnosis.state {
+        case .active: return "Active"
+        case .degraded: return "Active, with warnings"
+        case .disabled: return "Switched off"
+        case .broken: return "Needs repair"
+        case .busy: return "A change is in progress…"
+        }
+    }
+
+    private var stateIcon: String {
+        switch diagnosis.state {
+        case .active: return "checkmark.seal.fill"
+        case .degraded: return "exclamationmark.triangle.fill"
+        case .disabled: return "pause.circle"
+        case .broken: return "xmark.octagon.fill"
+        case .busy: return "hourglass"
+        }
+    }
+
+    private var stateColor: Color {
+        switch diagnosis.state {
+        case .active: return .green
+        case .degraded: return .orange
+        case .broken: return .red
+        case .disabled, .busy: return .secondary
+        }
+    }
+
+    private var explanation: String {
+        switch diagnosis.state {
+        case .active, .degraded:
+            return "Xcode builds with the newer SDKs. If something doesn't work the way it should, switch them off: Xcode then behaves as without Overtime. Restart Xcode after switching."
+        case .disabled:
+            return "Xcode uses its own SDKs, exactly as without Overtime. Switch on to build with the newer SDK again. Restart Xcode after switching."
+        case .broken:
+            return "Something Overtime set up is missing or was changed. Review Repair shows what it would do before anything is changed."
+        case .busy:
+            return "Overtime is changing something right now, from this window or the Terminal."
+        }
+    }
+
+    private var lastTest: String {
+        guard let verify = diagnosis.lastVerify else { return "No test build yet." }
+        let when = verify.date.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .short) } ?? verify.time
+        return "Last test build: \(verify.passed ? "passed" : "failed") · \(when) · SDK \(verify.sdk)"
+    }
+}
+
+/// What a repair would do, to read before anything is changed.
+private struct RepairSheet: View {
+    let plan: [String]
+    let previousSet: String
+    @ObservedObject var model: SetupModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Repair").font(.title2.bold())
+            Text("Overtime only changes what it made itself and what is unchanged since. Everything else stays as it is.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(plan, id: \.self) { step in
+                    Label(step, systemImage: "wrench.and.screwdriver")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            }
+            HStack {
+                if !previousSet.isEmpty {
+                    Button("Use the Earlier SDK") { model.rollback() }
+                }
+                Spacer()
+                Button("Cancel") { model.repairPlan = nil }.keyboardShortcut(.cancelAction)
+                Button("Repair") { model.repair() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(plan == ["Nothing to repair."])
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
     }
 }
 
@@ -320,7 +450,7 @@ private struct ResultView: View {
                 if let xcode = result.preparedXcode {
                     let name = URL(fileURLWithPath: xcode).deletingPathExtension().lastPathComponent
                     row(title: "In Xcode",
-                        text: "Your Xcode now builds with the new SDK and the matching Swift compiler by itself; nothing needs to be changed in the project. While the patch is on, it is called “Xcode SDK \(result.sdkVersion)” in the menu bar and the Dock. Restart Xcode if it is open.") {
+                        text: "Your Xcode now builds with the new SDK and the matching Swift compiler by itself; nothing needs to be changed in the project. Overtime checked this with a test build. Restart Xcode if it is open.") {
                         Button("Open \(name)") { NSWorkspace.shared.open(URL(fileURLWithPath: xcode)) }
                         Button("Show in Finder") { reveal(xcode) }
                     }

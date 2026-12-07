@@ -9,7 +9,8 @@ struct XcodeInfo: Equatable {
     let archs: [String]
     let hasIntelSwiftInterfaces: Bool
     /// True for an Xcode prepared by scripts/patch-xcode.sh (or a copy made by a
-    /// version before 3.0) while the newer SDK is switched on in it.
+    /// version before 3.0) while the newer SDK is switched on in it: one of its SDK
+    /// links points into Overtime's folder. Links to SDKs elsewhere are not Overtime's.
     let isPrepared: Bool
 
     var runsOnIntel: Bool { archs.contains("x86_64") }
@@ -41,6 +42,9 @@ enum InspectError: LocalizedError {
 
 enum Inspector {
     private static let sdksPath = "Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs"
+    /// Overtime's folder ($OT_HOME); SetupModel sets it.
+    static var overtimeHome = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Developer/Overtime").path
 
     static func inspect(_ rawURL: URL) throws -> XcodeInfo {
         let url = rawURL.resolvingSymlinksInPath().standardizedFileURL
@@ -67,11 +71,11 @@ enum Inspector {
 
         let fm = FileManager.default
         let interface = sdk.appendingPathComponent("usr/lib/swift/Swift.swiftmodule/x86_64-apple-macos.swiftinterface")
-        // A prepared Xcode carries a symlink to an SDK outside its own bundle.
+        // A prepared Xcode carries a symlink to an SDK in Overtime's folder.
         let entries = (try? fm.contentsOfDirectory(atPath: sdks.path)) ?? []
         let prepared = entries.contains { entry in
             let target = try? fm.destinationOfSymbolicLink(atPath: sdks.appendingPathComponent(entry).path)
-            return target?.hasPrefix("/") ?? false
+            return target?.hasPrefix(overtimeHome + "/") ?? false
         }
 
         return XcodeInfo(
