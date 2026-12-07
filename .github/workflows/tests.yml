@@ -1,0 +1,36 @@
+# Runs on GitHub's own runners for every push to main and every pull request. The tests
+# need no Apple SDK download and never change a real Xcode (see tests/state/run.sh).
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Scripts and state tests
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax of every zsh script
+        run: |
+          for f in lib/*.sh scripts/*.sh bin/* tests/*/run.sh tests/state/stubs/*/*; do
+            head -1 "$f" | grep -q zsh || continue
+            zsh -n "$f"
+          done
+      - name: State tests
+        run: tests/state/run.sh
+
+  app:
+    name: App build
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Overtime.app
+        run: scripts/build-app.sh

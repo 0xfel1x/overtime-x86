@@ -5,15 +5,30 @@
 <h1 align="center">Overtime</h1>
 
 <p align="center">
-  <em>Extra time for Intel Macs.</em><br>
-  Build with the newest macOS SDK on an x64_x86 Mac, after the newest developer tools stopped running there.
+  <strong>Keep building on Intel Macs.</strong><br>
+  Build macOS, iOS and tvOS apps with newer Apple SDKs using the Xcode that runs on your Intel Mac.
+</p>
+
+<p align="center">
+  <a href="https://github.com/0xfel1x/overtime-x86/releases/latest">Download Overtime</a> ·
+  <a href="#what-works">Check compatibility</a> ·
+  <a href="#limits">Read the limitations</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/0xfel1x/overtime-x86/releases/latest"><img src="https://img.shields.io/github/v/release/0xfel1x/overtime-x86?label=download" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20on%20Intel-lightgrey" alt="Platform: macOS on Intel">
+  <img src="https://img.shields.io/badge/platform-macOS%20on%20Intel%20(x86__64)-lightgrey" alt="Platform: macOS on Intel (x86_64)">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
+
+Tested on macOS Sequoia with Xcode 26.3 and the SDKs of Xcode 27.2: macOS apps were built
+and run, iOS device builds reached an unsigned archive, tvOS builds were compiled only.
+
+Overtime adds links to the newer SDKs inside the Xcode you choose. It does not rename or
+otherwise change that Xcode, and one switch takes the links out again. The app is not
+signed with an Apple Developer ID. The SDKs come from Apple: you download the newer Xcode
+yourself, with your own Apple Account. Apps built this way record the newer SDK but the
+older Xcode version, and App Store acceptance is untested (see [Limits](#limits)).
 
 ## In short
 
@@ -29,12 +44,12 @@ Overtime puts the pieces together for you:
 3. **It makes the SDKs usable on Intel.** Local copies of the SDKs are adjusted so the older
    Xcode accepts them, and the matching open-source Swift compiler is installed from
    [swift.org](https://www.swift.org/install/macos/).
-4. **It prepares your Xcode.** Overtime adds the new SDKs to your Xcode, which then builds
-   with them by default. Nothing has to be changed in the projects, and a switch in the
-   Overtime window turns the patch off again.
+4. **It adds them to your Xcode, and checks the result.** Your Xcode then builds with the new
+   SDKs by default. Before Overtime keeps the change, Xcode must list the new SDK and a small
+   Swift program must build and run with it; otherwise nothing is changed.
 
 The result: apps built on your Intel Mac against the newest SDKs, from Xcode or (for macOS)
-from the Terminal.
+from the Terminal, and a way back to your original setup at any time.
 
 ### What works
 
@@ -53,6 +68,10 @@ Tested on an Intel Mac with macOS Sequoia, Xcode 26.3 and the SDKs of Xcode 27.2
 | Debugger, SwiftUI previews, editor | work |
 | Developer ID, notarization, App Store upload | not tested |
 
+Does it work on your Mac? [Report a working setup](https://github.com/0xfel1x/overtime-x86/issues/new?template=working-setup.yml),
+or [a problem](https://github.com/0xfel1x/overtime-x86/issues/new?template=bug-report.yml)
+with the output of `ot-sdk report`.
+
 ## Get started
 
 1. Download `Overtime-<version>.zip` from the
@@ -63,8 +82,8 @@ Tested on an Intel Mac with macOS Sequoia, Xcode 26.3 and the SDKs of Xcode 27.2
 3. Overtime finds the Xcode on your Mac. Click **Get Newest Xcode** and sign in to Apple in
    your browser. If you already have the newer Xcode, drop the app or the `.xip` file on
    the window instead.
-4. Click **Set Up**. When it is done, the window shows the prepared Xcode and the commands
-   for the Terminal.
+4. Click **Set Up**. When it is done, the window shows the combination in use, for example
+   **Xcode 26.3 + macOS SDK 27.2**, the result of the last test build and the switch.
 
 ### What you need
 
@@ -84,13 +103,34 @@ Overtime tells you which Xcode fits your macOS and offers the download:
 - About 25 GB of free disk space during the setup (the unpacked newer Xcode is removed
   again) and about 6 GB afterwards for the Swift compiler.
 
+## Switching back
+
+Overtime is built so that you can try it on the Mac you need for a regular build the next
+morning:
+
+- **Off:** the switch in the Overtime window, or `ot-sdk off`, takes the SDK links out of
+  your Xcode and restores the simulator runtime pairings Overtime set. Xcode then builds
+  exactly as without Overtime, and so do `swiftc`, `swift build` and `xcodebuild` in the
+  Terminal. `ot-sdk on` brings the SDKs back. Restart Xcode after switching.
+- **The previous SDK:** a setup with a newer SDK keeps the set used before it.
+  `ot-sdk rollback` (or **Use the Earlier SDK** in the repair window) goes back to it.
+- **Uninstall:** `ot-sdk uninstall` lists what it removes and asks first: Overtime's changes
+  in Xcode and its files in `~/Library/Developer/Overtime`. The Swift toolchains in
+  `~/Library/Developer/Toolchains` stay, because other tools may use them.
+
+Overtime records every change it makes outside its own folder and undoes only changes that
+are still as it made them. SDK links and runtime pairings that you made or changed yourself
+stay as they are, and a name that is already taken in Xcode stops the setup before anything
+is changed. Each change is written to a journal before it is made: if a setup or a switch
+is interrupted, the window and `ot-sdk status` say so, and **Review Repair** (`ot-sdk repair`)
+rolls it back.
+
 ## Using it
 
 **In Xcode:** open your projects as usual. Your Xcode builds with the newer SDKs and the
 matching Swift compiler by itself; `xcodebuild` does too. iOS and tvOS apps run in the
-simulators you already have (see Limits). While the patch is on, the menu
-bar, the Dock and the app switcher call it "Xcode SDK 27.2". In a project, Build Settings >
-Base SDK shows the SDK in use.
+simulators you already have (see Limits). In a project, Build Settings > Base SDK shows the
+SDK in use; the Overtime window shows whether the SDKs are switched on.
 
 **In Terminal:** add the tools to your shell once (the app copies the line for you), then:
 
@@ -99,7 +139,14 @@ Base SDK shows the SDK in use.
 | `ot-clang`, `ot-clang++` | C, C++, Objective-C |
 | `ot-swiftc` | Swift compiler |
 | `ot-swift build/run/test` | Swift Package Manager |
-| `ot-sdk on/off/status` | Switch the Overtime patch in your Xcode on or off |
+| `ot-sdk on`, `ot-sdk off` | Add the SDKs to your Xcode, or take them out again |
+| `ot-sdk status [--json]` | Quick check: active, disabled, degraded or broken |
+| `ot-sdk doctor [--build]` | Full check with a next step for every problem; `--build` builds and runs test programs |
+| `ot-sdk verify` | Builds a small program with `swiftc` and with `xcodebuild`, runs it and checks the SDK version it records |
+| `ot-sdk repair [--dry-run]` | Undo an interrupted change and add Overtime's own missing links again |
+| `ot-sdk rollback`, `ot-sdk list` | Go back to the SDK set used before; list the prepared sets |
+| `ot-sdk report` | A diagnosis for bug reports, without user name, home folder or device IDs |
+| `ot-sdk uninstall [--dry-run]` | Take everything out again (see [Switching back](#switching-back)) |
 
 ```sh
 ot-swiftc -target x86_64-apple-macos13 main.swift -o app
@@ -107,11 +154,29 @@ ot-swift build -c release
 otool -l app | grep -A5 LC_BUILD_VERSION   # shows the newer SDK version
 ```
 
-**Switching it off:** with the new SDK in place, plain `swiftc`, `swift build` and
-`xcodebuild` in the Terminal pick it up too, with a compiler that cannot read it. The
-switch at the top of the Overtime window, or `ot-sdk off`, removes the SDK from your Xcode
-and gives it back its name, so that it behaves exactly as without Overtime; `ot-sdk on`
-brings the patch back. Restart Xcode after switching.
+`ot-sdk doctor --build` checks everything one after the other. An example, with a tvOS
+runtime missing:
+
+```text
+✓ Intel architecture       x86_64
+✓ Host Xcode               26.3 (17C529)
+✓ macOS SDK                27.2
+✓ Other SDKs               iOS, iOS Simulator, tvOS, tvOS Simulator, DriverKit
+✓ Swift compiler           6.3, compatible
+✓ SDK links                healthy (macOS, iOS, tvOS)
+✓ Linker                   available
+✓ Xcode lists the SDK      macosx27.2
+✓ iOS runtime              26.3.1
+! tvOS runtime             missing, needed only to build for tvOS
+                           → Xcode > Settings > Components
+✓ Swift build and run      passed
+✓ SDK in the program       27.2
+✓ SwiftUI compilation      passed
+✓ Xcode build              passed (xcodebuild, SDK 27.2)
+· Last test build          passed, 2026-12-07T13:50:12Z (SDK 27.2)
+
+Degraded: Xcode 26.3 builds with the macOS SDK 27.2; some optional parts need attention.
+```
 
 To pin SDK, compiler and architecture for a single project, add an `.xcconfig` file to it
 that contains `#include "<home>/Library/Developer/Overtime/config/local.xcconfig"` and
@@ -119,8 +184,9 @@ select it under Project > Info > Configurations.
 
 ## How it works in detail
 
-1. `scripts/make-sdk.sh` clones the newer SDKs locally: macOS, iOS, tvOS, their
-   simulators and DriverKit. The older linker rejects the new architecture token
+1. `scripts/make-sdk.sh` clones the newer SDKs into a new SDK set in
+   `~/Library/Developer/Overtime/sdks/`: macOS, iOS, tvOS, their simulators and DriverKit.
+   The set in use is not touched. The older linker rejects the new architecture token
    `arm64e.x1` in the `.tbd` link stubs, so the local copies rename it to `i386`, which no
    build here links; arm64 code links against the `arm64e` entries, which list every symbol.
    The newer SDKs also declare SwiftUI's `State` as a macro whose older implementation does
@@ -131,27 +197,38 @@ select it under Project > Info > Configurations.
    the Swift compiler version from the SDK's Swift interfaces.
 2. `scripts/install-toolchain.sh` downloads exactly that Swift version from swift.org,
    checks the swift.org Developer ID signature and notarization, and installs it to
-   `~/Library/Developer/Toolchains`. It records the toolchain in the settings of the SDK
+   `~/Library/Developer/Toolchains`. It records the toolchain in the settings of the new SDK
    copies, which is how the Xcode build system finds the matching compiler without a
    project setting, and adds a default build setting there that turns on cross-import
    overlays (`PhotosPicker`, `@Query` and the like), which Apple's compiler loads by default
    and the swift.org one does not. It also adds a small `ld` forwarder to the toolchain so
    that Swift package manifests link.
-3. `scripts/patch-xcode.sh` links each SDK copy into the matching platform folder of your
-   Xcode. The Xcode build system only resolves SDKs there; as the newest SDK of its
-   platform, each becomes the default. Xcode uses an iOS or tvOS SDK only with a simulator
-   runtime of the same version, even for device builds (asset catalogs are compiled with
-   it), so the newer SDK is paired with the newest runtime you have installed
-   (`simctl runtime match`). The app is also renamed to "Xcode SDK <version>".
-   `scripts/sdk-switch.sh off` undoes all of it. An Xcode that is updated or installed
-   again comes without the patch: run the setup again.
-4. The `ot-*` wrappers point the compilers at the SDK copy. The Swift link step gets
+3. `scripts/patch-xcode.sh` makes the new set the one in use and links each SDK into the
+   matching platform folder of your Xcode. The Xcode build system only resolves SDKs there;
+   as the newest SDK of its platform, each becomes the default. Xcode uses an iOS or tvOS
+   SDK only with a simulator runtime of the same version, even for device builds (asset
+   catalogs are compiled with it), so the newer SDK is paired with the newest runtime you
+   have installed (`simctl runtime match`); the pairing it replaces is recorded. All of this
+   is one transaction: Xcode must list the new macOS SDK and a small Swift program must
+   build and run, or every step is undone and the set used before stays in use.
+4. `scripts/make-xcconfig.sh` writes `config/local.xcconfig` for projects that pin the SDK.
+5. The `ot-*` wrappers point the compilers at the SDK set in use. The Swift link step gets
    `-isysroot` so binaries record the real SDK version.
+
+Overtime's own state lives in `~/Library/Developer/Overtime`: the SDK sets with `current`
+and `previous` links to them, `manifest.tsv` with every change made outside that folder,
+`tx/journal` while a change runs, and a lock so that only one change runs at a time. An
+Xcode that is updated or installed again comes without the SDK links; the window and
+`ot-sdk status` report that, and `ot-sdk repair` adds them again after checking the new
+Xcode. Setups made with Overtime 3.0 are taken over at the first switch: the SDK copies move
+into an SDK set, only the links that point into Overtime's folder are recorded, and Xcode
+gets back the name 3.0 gave it.
 
 The app in `App/` is a front end for these scripts. It tells the two Xcodes apart by the
 processor architecture of their main program, reads the newest Xcode version from Apple's
-public release feed, and unpacks the download with the system's `xip` tool. Everything is
-installed to `~/Library/Developer/Overtime`.
+public release feed, and unpacks the download with the system's `xip` tool. The state it
+shows is the one `ot-sdk status --json` reports. Everything is installed to
+`~/Library/Developer/Overtime`.
 
 ## Build from source
 
@@ -163,13 +240,24 @@ open build/Overtime.app
 Without the app, the same steps run in the Terminal:
 
 ```sh
-scripts/setup.sh              # the last step patches the Xcode in OT_HOST_XCODE
+scripts/setup.sh              # the third step adds the SDKs to the Xcode in OT_HOST_XCODE
 export PATH="$PWD/bin:$PATH"
 ```
 
 Paths can be changed with environment variables (`OT_HOST_XCODE`, `OT_NEW_XCODE`,
 `OT_HOME`, `OT_TOOLCHAINS_DIR`), see [lib/common.sh](lib/common.sh).
 Run the setup again after updating either Xcode.
+
+### Tests
+
+| Command | Needs | Checks |
+| --- | --- | --- |
+| `tests/state/run.sh` | any Mac, no Apple SDK | Switching, foreign links, conflicts, interruptions after every step, killed processes, two changes at once, rollback, taking over 3.0, status and repair, all in a fake Xcode |
+| `tests/tools/run.sh` | Intel Mac, Overtime set up | C, C++, Objective-C, asset catalogs, xib, storyboard, string catalogs, Core ML, Metal for macOS and iOS |
+| `tests/macros/run.sh` | Intel Mac, Overtime set up | Swift macros for macOS and iOS |
+
+GitHub Actions runs the first one, a syntax check of all scripts and a build of the app on
+every pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Limits
 
@@ -210,7 +298,7 @@ Run the setup again after updating either Xcode.
   your own signing setup and is not tested.
 - The built app's `Info.plist` records the newer SDK (`DTSDKName`) but the version of the
   older Xcode (`DTXcode`). Stores or services that require a minimum Xcode version may
-  reject such builds.
+  reject such builds; App Store acceptance is untested.
 - Debugging, SwiftUI previews and the editor work: while the newer SDK is in use, Xcode
   loads the debugger (LLDB) and the editor service (SourceKit) of the swift.org toolchain.
   The older Xcode's own debugger cannot evaluate expressions (`po`, `p`) in such builds,
@@ -220,8 +308,8 @@ Run the setup again after updating either Xcode.
 - Overtime changes your Xcode in place, so your user must be able to write to it. An Xcode
   unpacked from Apple's `.xip` download is; one from the App Store is not. If macOS blocks
   the change, allow Overtime under System Settings > Privacy & Security > App Management.
-- `codesign --verify` reports your Xcode as modified while the patch is on (added links to
-  the SDKs, changed name). That is expected; Xcode still starts.
+- `codesign --verify` reports your Xcode as modified while the SDK links are in it. That is
+  expected; Xcode still starts. Switched off, the links are gone again.
 
 ## Credits
 

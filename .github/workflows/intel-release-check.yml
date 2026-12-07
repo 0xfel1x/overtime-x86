@@ -1,0 +1,37 @@
+# The real build tests on the maintainer's Intel Mac with Overtime set up. Started by hand
+# for reviewed code only: a self-hosted runner must never run code from pull requests.
+name: Intel release check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  intel:
+    name: Builds on a real Intel Mac
+    runs-on: [self-hosted, macOS, X64, overtime]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: State tests
+        run: tests/state/run.sh
+      - name: Status before
+        run: bin/ot-sdk doctor --build
+      - name: Tools (C, C++, Objective-C, catalogs, Interface Builder, Core ML, Metal)
+        run: tests/tools/run.sh
+      - name: Swift macros
+        run: tests/macros/run.sh
+      - name: Switch off and build with the original SDK
+        run: |
+          bin/ot-sdk off
+          canonical=$(bin/ot-sdk status --json | plutil -extract sdk.canonical raw -o - -)
+          if xcodebuild -showsdks | grep -q -- "-sdk $canonical"; then
+            echo "Xcode still lists $canonical after switching off"; exit 1
+          fi
+          tests/tools/run.sh
+      - name: Switch on again
+        run: |
+          bin/ot-sdk on
+          bin/ot-sdk verify

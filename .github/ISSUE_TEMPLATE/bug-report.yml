@@ -1,0 +1,40 @@
+name: Report a problem
+description: Something did not work, or Overtime changed something it should not have.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please run `ot-sdk report` and paste its output below. It contains no user name, home
+        folder or device IDs; read it before you post it. If Xcode does not build as before,
+        `ot-sdk off` or the switch in the window takes Overtime's changes out.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+  - type: dropdown
+    id: after
+    attributes:
+      label: After switching Overtime off
+      options:
+        - Xcode builds as before
+        - Xcode does not build as before
+        - I did not try
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of ot-sdk report
+      render: json
+    validations:
+      required: true

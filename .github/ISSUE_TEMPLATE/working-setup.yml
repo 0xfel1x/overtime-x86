@@ -1,0 +1,72 @@
+name: Report a working setup
+description: Overtime worked, or partly worked, on your Intel Mac. This tells others what to expect.
+title: "Setup: macOS …, Xcode …, SDK …"
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! You do not need to know how the scripts work. `ot-sdk report` prints the
+        versions below without your user name, home folder or device IDs.
+  - type: input
+    id: overtime
+    attributes:
+      label: Overtime version
+      placeholder: "3.0"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and build
+      placeholder: 15.6.1 (24G90)
+    validations:
+      required: true
+  - type: input
+    id: xcode
+    attributes:
+      label: Xcode that runs on the Mac, with its build
+      placeholder: 26.3 (17C529)
+    validations:
+      required: true
+  - type: input
+    id: sdk
+    attributes:
+      label: SDK version, and the Xcode it came from
+      placeholder: SDK 27.2 from Xcode 27.2
+    validations:
+      required: true
+  - type: input
+    id: swift
+    attributes:
+      label: Swift toolchain
+      placeholder: "6.3"
+  - type: input
+    id: hardware
+    attributes:
+      label: Intel Mac model and year (no serial number)
+      placeholder: MacBook Pro 16-inch, 2019
+  - type: checkboxes
+    id: result
+    attributes:
+      label: What worked?
+      description: Tick only what you tried and what worked.
+      options:
+        - label: Setup completed
+        - label: macOS app built
+        - label: macOS app ran
+        - label: iOS device build
+        - label: iOS simulator
+        - label: tvOS build
+        - label: Archive
+        - label: Switched off, and my original build worked again
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: The output of `ot-sdk report`, a small project, or the steps you took.
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
