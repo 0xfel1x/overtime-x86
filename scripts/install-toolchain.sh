@@ -23,7 +23,19 @@ if [[ ! -x $dest/usr/bin/swiftc ]]; then
     tmp=$(mktemp -d)
     trap 'rm -rf -- "$tmp"' EXIT
     ot_info "downloading $url"
-    curl -fL --retry 3 -o "$tmp/$name.pkg" "$url"
+    # A CDN edge can still serve a cached 404 just after a Swift release.
+    # Retry that response once with a fresh cache key, keeping the exact version.
+    download_pkg() {
+        curl -fL --retry 3 -o "$tmp/$name.pkg" -w '%{http_code}' "$@"
+    }
+    if ! http_code=$(download_pkg "$url"); then
+        [[ $http_code == 404 ]] || ot_die "Swift $version download failed (HTTP $http_code); see curl error above"
+        ot_info "Swift $version returned HTTP 404; retrying with a fresh URL"
+        if ! http_code=$(download_pkg -H 'Cache-Control: no-cache' "$url?retry=$(date +%s)"); then
+            [[ $http_code == 404 ]] || ot_die "Swift $version download failed on retry (HTTP $http_code); see curl error above"
+            ot_die "Swift $version for macOS returned HTTP 404 twice. Check https://www.swift.org/install/macos/ and retry setup later."
+        fi
+    fi
     sig=$(pkgutil --check-signature "$tmp/$name.pkg")
     print -r -- "$sig" | grep -q "($OT_SWIFT_TEAM_ID)" \
         || ot_die "package is not signed by swift.org (team $OT_SWIFT_TEAM_ID):"$'\n'"$sig"
