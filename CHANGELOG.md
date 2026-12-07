@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1 – 2026-12-07
 
 ### Safer changes to Xcode
 

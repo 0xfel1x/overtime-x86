@@ -38,7 +38,7 @@ if [[ ${1:-} == --zip ]]; then
     ditto -c -k --keepParent "$app" "$zip"
     ( cd "$OT_ROOT/releases" && shasum -a 256 "${zip:t}" ) > "$zip.sha256"
     commit=$(git -C "$OT_ROOT" rev-parse HEAD 2>/dev/null) || commit=unknown
-    git -C "$OT_ROOT" diff --quiet HEAD 2>/dev/null || commit+=" plus uncommitted changes"
+    git -C "$OT_ROOT" -c core.fileMode=false diff --quiet HEAD 2>/dev/null || commit+=" plus uncommitted changes"
     ot_info "packed $zip"
     ot_info "sha256 $(cut -d' ' -f1 "$zip.sha256"), built from commit $commit"
 fi
