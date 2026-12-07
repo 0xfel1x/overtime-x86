@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.1 – 2026-12-07
+
+- After switching on or off, iOS builds with a storyboard or xib could fail with "iOS 26.2
+  Platform Not Installed" until Xcode's Interface Builder helpers (`ibtoold`) were
+  restarted, because they keep the SDKs they started with. Overtime now quits the helpers
+  of the Xcode it changed; they start again with the next build. Helpers of other Xcodes
+  stay.
+
 ## 3.1 – 2026-12-07
 
 ### Safer changes to Xcode
