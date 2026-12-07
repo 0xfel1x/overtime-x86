@@ -1,0 +1,5 @@
+#!/bin/zsh
+# Test stand-in for the host Xcode's clang: "links" a program that exits 0.
+out=${argv[${argv[(i)-o]}+1]}
+print '#!/bin/sh\nexit 0' > "$out"
+chmod +x "$out"

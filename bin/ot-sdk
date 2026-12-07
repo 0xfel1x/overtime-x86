@@ -1,3 +1,4 @@
 #!/bin/zsh
-# Switch the Overtime changes in the prepared Xcode on or off: ot-sdk on|off|status
+# Switch, check and repair Overtime's changes in the prepared Xcode:
+# ot-sdk on|off|status|doctor|verify|repair|rollback|list|report|uninstall
 exec "${0:A:h}/../scripts/sdk-switch.sh" "$@"

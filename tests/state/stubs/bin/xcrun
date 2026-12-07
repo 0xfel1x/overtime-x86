@@ -1,0 +1,30 @@
+#!/bin/zsh
+# Test stand-in for xcrun: "simctl list runtimes", "simctl runtime match list/set"
+# from files in $STUB_STATE; anything else runs the named tool from PATH.
+if [[ ${1:-} != simctl ]]; then exec "$@"; fi
+shift
+case "$*" in
+    "list runtimes -j") cat "$STUB_STATE/runtimes.json"; exit 0 ;;
+    "runtime match list -j")
+        names=()
+        for s in "$DEVELOPER_DIR"/Platforms/{iPhoneOS,AppleTVOS}.platform/Developer/SDKs/*.sdk(N); do
+            c=$(plutil -extract CanonicalName raw "$s/SDKSettings.plist" 2>/dev/null) && names+=($c)
+        done
+        sep=
+        print '{'
+        for c in ${(u)names}; do
+            chosen=DEFAULT
+            [[ -f $STUB_STATE/match.$c ]] && chosen=$(<"$STUB_STATE/match.$c")
+            print -r -- "$sep  \"$c\" : { \"chosenRuntimeBuild\" : \"$chosen\", \"defaultBuild\" : \"DEFAULT\" }"
+            sep=,
+        done
+        print '}'
+        exit 0 ;;
+    "runtime match set "*)
+        c=$4
+        print -r -- "match set $*" >> "$STUB_STATE/simctl.log"
+        if [[ $5 == --default ]]; then rm -f -- "$STUB_STATE/match.$c"; else print -r -- "$5" > "$STUB_STATE/match.$c"; fi
+        exit 0 ;;
+esac
+print -u2 "xcrun stub: unexpected arguments: simctl $*"
+exit 64

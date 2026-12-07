@@ -14,9 +14,15 @@
 # The copies are APFS clones on the user's own disk. They must never be committed
 # or redistributed (see LEGAL.md); .gitignore excludes them.
 #
+# The copies form a new SDK set in $OT_HOME/sdks/<id>. The set in use is not
+# touched: scripts/patch-xcode.sh switches to the new set only after it checked
+# it, and keeps the old one for "ot-sdk rollback".
+#
 # OT_SDK_PLATFORMS limits the platforms, for example "MacOSX iPhoneOS iPhoneSimulator".
+# OT_RUN_ID names the new set (scripts/setup.sh and the app pass one per setup).
 set -euo pipefail
 source "${0:A:h}/../lib/common.sh"
+source "${0:A:h}/../lib/state.sh"
 ot_require_intel
 
 [[ -d $OT_HOST_XCODE/Contents/Developer ]] || ot_die "host Xcode not found: $OT_HOST_XCODE (set OT_HOST_XCODE)"
@@ -47,9 +53,19 @@ iface="${src_link:A}/usr/lib/swift/Swift.swiftmodule/x86_64-apple-macos.swiftint
 swift_version=$(sed -n 's/^\/\/ swift-compiler-version: Apple Swift version \([0-9.]*\).*/\1/p' "$iface" | head -1)
 [[ -n $swift_version ]] || ot_die "could not read the Swift compiler version from $iface"
 
-mkdir -p "$OT_HOME"
+id=${OT_RUN_ID:-$(date +%Y%m%d-%H%M%S)-$$}
+[[ $id =~ '^[A-Za-z0-9._-]+$' && $id != *.partial ]] || ot_die "unusable name for an SDK set: $id"
+set_dir=$OT_INSTALLS/$id
+work=$set_dir.partial
+[[ ! -e $set_dir ]] || ot_die "the SDK set $id exists already"
+mkdir -p "$OT_INSTALLS"
+# Most files are clones that take no space; the adjusted ones are real copies.
+free_gb=$(( $(df -k "$OT_INSTALLS" | awk 'NR==2 {print $4}') / 1048576 ))
+(( free_gb >= 2 )) || ot_die "not enough free disk space: the SDK copies need about 2 GB, $free_gb GB are free"
+rm -rf -- "$work"
+mkdir -- "$work"
 probe=$(mktemp -d)
-trap 'rm -rf -- "$probe"' EXIT
+trap 'rm -rf -- "$probe" "$work"' EXIT
 print 'int main(void){return 0;}' > "$probe/p.c"
 
 # Copies, adjusts and tests the SDK of one platform and adds it to "copied".
@@ -61,14 +77,12 @@ copy_sdk() {
         ot_info "$p: not in ${OT_NEW_XCODE:t}, skipped"
         return 0
     fi
-    local src=${src_link:A} version files macro old
+    local src=${src_link:A} version files macro
     version=$(plutil -extract Version raw "$src/SDKSettings.plist")
-    local dest="$OT_HOME/$p$version-x86.sdk"
-    local work="$dest.partial"
-    rm -rf -- "$work"
-    cp -Rc -- "$src" "$work"
+    local copy="$work/$p.sdk"
+    cp -Rc -- "$src" "$copy"
 
-    files=("${(@f)$(grep -rl --include='*.tbd' 'arm64e\.x1' "$work" || true)}")
+    files=("${(@f)$(grep -rl --include='*.tbd' 'arm64e\.x1' "$copy" || true)}")
     files=(${files:#})
     if (( ${#files} )); then
         print -rN -- "${files[@]}" | xargs -0 perl -pi -e 's/arm64e\.x1-/i386-/g'
@@ -80,12 +94,12 @@ copy_sdk() {
     # no longer has, so every "@State private var" fails to compile. Without the
     # declarations, @State is the property wrapper it has always been.
     macro='type: "StateMacro"'
-    files=("${(@f)$(grep -rl --include='*.swiftinterface' "$macro" "$work" || true)}")
+    files=("${(@f)$(grep -rl --include='*.swiftinterface' "$macro" "$copy" || true)}")
     files=(${files:#})
     if (( ${#files} )); then
         print -rN -- "${files[@]}" | xargs -0 perl -0pi -e \
             's/^[^\n]*\bmacro State\b[^\n]*#externalMacro\(\s*module:\s*"SwiftUIMacros",\s*type:\s*"StateMacro"\s*\)\n//mg'
-        if grep -rq --include='*.swiftinterface' "$macro" "$work"; then
+        if grep -rq --include='*.swiftinterface' "$macro" "$copy"; then
             ot_info "$p: warning: some State macro declarations are left; \"@State private var\" may not compile"
         fi
     fi
@@ -97,7 +111,7 @@ copy_sdk() {
     # generates the old member, which the newer SDK accepts (the deprecated spellings
     # still compile). Declaring the old member name for the new spellings as well lets
     # them work too.
-    files=("${(@f)$(grep -rl --include='*.swiftinterface' 'names: named(__appSchema' "$work" || true)}")
+    files=("${(@f)$(grep -rl --include='*.swiftinterface' 'names: named(__appSchema' "$copy" || true)}")
     files=(${files:#})
     if (( ${#files} )); then
         print -rN -- "${files[@]}" | xargs -0 perl -pi -e \
@@ -106,9 +120,9 @@ copy_sdk() {
 
     local target=${link_targets[$p]:-} result="no test link"
     if [[ -n $target ]]; then
-        if ! "$clang" -isysroot "$work" -target "$target" "$probe/p.c" -o "$probe/$p" 2>"$probe/$p.log"; then
+        if ! "$clang" -isysroot "$copy" -target "$target" "$probe/p.c" -o "$probe/$p" 2>"$probe/$p.log"; then
             ot_info "$p: the older linker cannot use this SDK, skipped: $(head -1 "$probe/$p.log")"
-            rm -rf -- "$work"
+            rm -rf -- "$copy"
             [[ $p == MacOSX ]] && ot_die "the macOS SDK is required"
             return 0
         fi
@@ -116,13 +130,6 @@ copy_sdk() {
         result="test link ok"
     fi
 
-    rm -rf -- "$dest"
-    mv -- "$work" "$dest"
-    ln -sfn -- "${dest:t}" "$OT_HOME/$p.sdk"
-    # Remove copies of earlier SDK versions of this platform.
-    for old in "$OT_HOME"/${p}[0-9]*-x86.sdk(N/); do
-        [[ $old == "$dest" ]] || rm -rf -- "${old:?}"
-    done
     copied+=($p)
     ot_info "$p $version: $tbd_count .tbd files adjusted, State macro removed from $state_count interfaces, $result"
 }
@@ -132,14 +139,15 @@ for p in $platforms; do
     copy_sdk "$p"
 done
 
-sdk=$OT_HOME/MacOSX.sdk
-cat > "$OT_HOME/sdk.env" <<EOF
-OT_SDK=$sdk
-OT_SDK_VERSION=$(plutil -extract Version raw "$sdk/SDKSettings.plist")
-OT_SDK_CANONICAL=$(plutil -extract CanonicalName raw "$sdk/SDKSettings.plist")
-OT_SWIFT_VERSION=$swift_version
-OT_PLATFORMS='$copied'
-EOF
+sdk=$work/MacOSX.sdk
+ot_env_lines OT_INSTALL_ID "$id" \
+    OT_SDK_VERSION "$(plutil -extract Version raw "$sdk/SDKSettings.plist")" \
+    OT_SDK_CANONICAL "$(plutil -extract CanonicalName raw "$sdk/SDKSettings.plist")" \
+    OT_SDK_BUILD "$(ot_sdk_build "$sdk")" \
+    OT_SWIFT_VERSION "$swift_version" \
+    OT_PLATFORMS "$copied" > "$work/install.env"
+mv -- "$work" "$set_dir"
+print -r -- "OT_STAGED_ID=${(qq)id}" > "$OT_HOME/staged.env"
 print -r -- "OT_SAVED_HOST_XCODE=${(qq)OT_HOST_XCODE}" > "$OT_HOME/xcode.env"
 print -r -- "OT_SAVED_NEW_XCODE=${(qq)OT_NEW_XCODE}" >> "$OT_HOME/xcode.env"
-ot_info "ready: ${#copied} SDKs in $OT_HOME (${copied}), need Swift $swift_version"
+ot_info "ready: ${#copied} SDKs prepared as the set $id (${copied}), need Swift $swift_version"

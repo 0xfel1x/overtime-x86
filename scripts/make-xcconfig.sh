@@ -1,6 +1,8 @@
 #!/bin/zsh
-# Step 3: write config/local.xcconfig (git-ignored) for Xcode projects.
-# Projects include it through an xcconfig of their own: #include "<path>/config/local.xcconfig"
+# Step 4: write config/local.xcconfig (git-ignored) for Xcode projects, from the SDK
+# set in use. Projects include it through an xcconfig of their own:
+#   #include "<path>/config/local.xcconfig"
+# Its SDKROOT is the stable link $OT_HOME/MacOSX.sdk, so it follows ot-sdk rollback.
 set -euo pipefail
 source "${0:A:h}/../lib/common.sh"
 ot_load

@@ -1,0 +1,8 @@
+#!/bin/zsh
+# Test stand-in for the swift.org swiftc. STUB_SWIFTC_FAIL=1 makes builds fail.
+(( ${argv[(I)--version]} )) && { print "Swift version 6.3 (swift-6.3-RELEASE)"; exit 0; }
+[[ -z ${STUB_SWIFTC_FAIL:-} ]] || { print -u2 "error: stub compiler failure"; exit 1; }
+(( ${argv[(I)-typecheck]} )) && exit 0
+out=${argv[${argv[(i)-o]}+1]}
+print '#!/bin/sh\necho overtime-ok' > "$out"
+chmod +x "$out"

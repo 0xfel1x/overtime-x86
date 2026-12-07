@@ -4,17 +4,33 @@
 # and Apache-2.0 licensed; they are downloaded from swift.org, never bundled here.
 #
 # Usage: install-toolchain.sh [swift-version]   (default: detected by make-sdk.sh)
+#
+# The toolchain is recorded in the SDK set make-sdk.sh prepared last (OT_RUN_ID
+# names another one), not yet in the set in use: scripts/patch-xcode.sh switches.
 set -euo pipefail
 source "${0:A:h}/../lib/common.sh"
+source "${0:A:h}/../lib/state.sh"
 ot_require_intel
 ot_load
 export DEVELOPER_DIR="$OT_HOST_XCODE/Contents/Developer"
 
-version=${1:-${OT_SWIFT_VERSION:-}}
+set_id=${OT_RUN_ID:-${OT_STAGED_ID:-$(ot_current_id)}}
+set_dir= set_version= set_platforms=
+if [[ -n $set_id && -f $OT_INSTALLS/$set_id/install.env ]]; then
+    set_dir=$OT_INSTALLS/$set_id
+    set_version=$(ot_env_value "$set_dir/install.env" OT_SWIFT_VERSION)
+    set_platforms=$(ot_env_value "$set_dir/install.env" OT_PLATFORMS)
+fi
+version=${1:-$set_version}
 [[ -n $version ]] || ot_die "run scripts/make-sdk.sh first or pass a Swift version"
 name="swift-$version-RELEASE"
 dest="$OT_TOOLCHAINS_DIR/$name.xctoolchain"
 
+mkdir -p "$OT_HOME"
+: >> "$OT_HOME/.toolchain.lock"
+# Two setups at once download and install a toolchain one after the other.
+zsystem flock -t 3600 -i 1 -f toolchain_lock "$OT_HOME/.toolchain.lock" 2>/dev/null \
+    || ot_die "another setup is still installing a Swift toolchain"
 if [[ ! -x $dest/usr/bin/swiftc ]]; then
     mkdir -p "$OT_TOOLCHAINS_DIR"
     free_gb=$(( $(df -k "$OT_TOOLCHAINS_DIR" | awk 'NR==2 {print $4}') / 1048576 ))
@@ -44,6 +60,7 @@ if [[ ! -x $dest/usr/bin/swiftc ]]; then
     pkgutil --expand-full "$tmp/$name.pkg" "$tmp/x"
     payload=$(print -l "$tmp"/x/*.pkg/Payload(N) | head -1)
     [[ -x $payload/usr/bin/swiftc ]] || ot_die "unexpected package layout"
+    [[ ! -e $dest ]] || ot_die "$dest is in the way; move it away and try again"
     mv -- "$payload" "$dest"
 fi
 
@@ -64,10 +81,20 @@ fi
 archs=$(lipo -archs "$dest/usr/bin/swift-frontend")
 [[ $archs == *x86_64* ]] || ot_die "toolchain has no x86_64 slice ($archs)"
 id=$(plutil -extract CFBundleIdentifier raw "$dest/Info.plist")
-cat > "$OT_HOME/toolchain.env" <<EOF
-OT_TOOLCHAIN=$dest
-OT_TOOLCHAIN_ID=$id
-EOF
+if [[ -z $set_dir ]]; then
+    ot_info "toolchain $name ($id, $archs) ready; no prepared SDK set to record it in"
+    exit 0
+fi
+# Changing the set in use takes the lock, so no switch happens at the same time.
+[[ $set_id == "$(ot_current_id)" ]] && ot_lock
+{
+    grep -v '^OT_TOOLCHAIN' "$set_dir/install.env" || true
+    ot_env_lines OT_TOOLCHAIN "$dest" OT_TOOLCHAIN_ID "$id"
+} > "$set_dir/install.env.new"
+mv -f -- "$set_dir/install.env.new" "$set_dir/install.env"
+if [[ $set_id == "$(ot_current_id)" ]]; then
+    ot_env_lines OT_TOOLCHAIN "$dest" OT_TOOLCHAIN_ID "$id" > "$OT_HOME/toolchain.env"
+fi
 
 # Record in each SDK copy with Swift which toolchain belongs to it. The Xcode build
 # system reads this key and then picks the matching Swift compiler for every project
@@ -79,12 +106,12 @@ EOF
 # only when asked. SWIFT_TOOLCHAIN_FLAGS is a hidden Xcode build setting meant for
 # such toolchain flags, so as a default of the SDK it reaches every project.
 flags='$(inherited) -Xfrontend -enable-cross-import-overlays'
-for p in ${=OT_PLATFORMS:-MacOSX}; do
-    sdk="$OT_HOME/$p.sdk"
+for p in ${=set_platforms:-MacOSX}; do
+    sdk="$set_dir/$p.sdk"
     [[ -d $sdk/usr/lib/swift ]] || continue
     for settings in "$sdk"/SDKSettings.{json,plist}(N); do
         plutil -replace Toolchains -json "[\"$id\"]" "$settings"
         plutil -replace DefaultProperties.SWIFT_TOOLCHAIN_FLAGS -string "$flags" "$settings"
     done
 done
-ot_info "toolchain $name ($id, $archs) ready"
+ot_info "toolchain $name ($id, $archs) ready for the SDK set $set_id"

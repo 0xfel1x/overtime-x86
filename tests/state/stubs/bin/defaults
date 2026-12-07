@@ -1,0 +1,28 @@
+#!/bin/zsh
+# Test stand-in for "defaults read/write com.apple.dt.Xcode <key>" with array values,
+# kept as one file per key in $STUB_STATE/defaults.
+dir=$STUB_STATE/defaults
+mkdir -p "$dir"
+cmd=$1 key=${3:-}
+[[ ${2:-} == com.apple.dt.Xcode ]] || { print -u2 "defaults stub: unexpected domain ${2:-}"; exit 64; }
+case $cmd in
+    read)
+        [[ -f $dir/$key ]] || exit 1
+        values=("${(@f)$(<"$dir/$key")}")
+        values=(${values:#})
+        print '('
+        for (( i = 1; i <= ${#values}; i++ )); do
+            v=${values[i]}
+            [[ $v == *[^A-Za-z0-9]* ]] && v="\"$v\""
+            (( i < ${#values} )) && print -r -- "    $v," || print -r -- "    $v"
+        done
+        print ')' ;;
+    write)
+        shift 3
+        case $1 in
+            -array-add) shift; print -rl -- "$@" >> "$dir/$key" ;;
+            -array) shift; if (( $# )); then print -rl -- "$@" > "$dir/$key"; else : > "$dir/$key"; fi ;;
+            *) print -u2 "defaults stub: unexpected write $*"; exit 64 ;;
+        esac ;;
+    *) print -u2 "defaults stub: unexpected command $cmd"; exit 64 ;;
+esac

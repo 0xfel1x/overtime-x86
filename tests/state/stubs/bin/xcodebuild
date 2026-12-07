@@ -1,0 +1,23 @@
+#!/bin/zsh
+# Test stand-in for xcodebuild. Lists the SDKs whose settings it can read in
+# $DEVELOPER_DIR (STUB_REJECT names canonical names to leave out) and "builds" the
+# check package of lib/doctor.sh.
+case " $* " in
+    *" -checkFirstLaunchStatus "*) exit 0 ;;
+    *" -showsdks "*)
+        for s in "$DEVELOPER_DIR"/Platforms/*.platform/Developer/SDKs/*.sdk(N); do
+            c=$(plutil -extract CanonicalName raw "$s/SDKSettings.plist" 2>/dev/null) || continue
+            [[ " ${STUB_REJECT:-} " == *" $c "* ]] && continue
+            print -r -- $'\t'"$c SDK"$'\t'"-sdk $c"
+        done | sort -u
+        exit 0 ;;
+    *" build "*)
+        [[ -z ${STUB_XCODEBUILD_FAIL:-} ]] || { print "error: stub build failure"; exit 65; }
+        dd=${argv[${argv[(i)-derivedDataPath]}+1]}
+        mkdir -p "$dd/Build/Products/Debug"
+        print '#!/bin/sh\necho overtime-ok' > "$dd/Build/Products/Debug/OvertimeCheck"
+        chmod +x "$dd/Build/Products/Debug/OvertimeCheck"
+        exit 0 ;;
+esac
+print -u2 "xcodebuild stub: unexpected arguments: $*"
+exit 64

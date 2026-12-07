@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stand-in for "otool -l": the SDK version a program records.
+printf '      cmd LC_BUILD_VERSION\n  cmdsize 32\n platform 1\n    minos 13.0\n      sdk %s\n' "${STUB_SDK_RECORDED:-27.2}"

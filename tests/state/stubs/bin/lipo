@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stand-in for "lipo -archs".
+echo "x86_64 arm64"
