@@ -124,6 +124,7 @@ ot_tx_begin() {  # <what>: opens a transaction; takes the lock first
     rm -rf -- "$OT_TX_DIR"
     mkdir -p -- "$OT_TX_DIR" || ot_die "cannot write to $OT_HOME"
     typeset -g OT_TX_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$" OT_TX_N=0
+    typeset -gA OT_TX_XCODES=()  # Xcodes whose SDK links or runtime pairings changed
     print -r -- "# overtime journal 1$OT_TAB$OT_TX_ID$OT_TAB$1" > "$OT_TX_DIR/journal.new" \
         && mv -f -- "$OT_TX_DIR/journal.new" "$OT_TX_DIR/journal" \
         || ot_die "cannot write to $OT_HOME"
@@ -142,6 +143,10 @@ ot_tx() {  # <step> <arguments...>: records a step of the open transaction, then
     print -r -- "$line" >> "$OT_TX_DIR/journal" || ot_tx_abort "cannot write the journal"
     (( ++OT_TX_N ))
     "ot_do_$step" "$@" || ot_tx_abort "could not $step ${1:-}"
+    case $step in
+        link|unlink) [[ $1 == *.app/Contents/* ]] && OT_TX_XCODES[${1%%.app/Contents/*}.app]=1 ;;
+        match) OT_TX_XCODES[$1]=1 ;;
+    esac
     ot_test_fault
 }
 
@@ -325,6 +330,29 @@ ot_pref() {  # <key> <value> add|remove
     values=(${values:#$2})
     values=(${values:#})
     defaults write com.apple.dt.Xcode "$1" -array "${values[@]}"
+}
+
+# Xcode's Interface Builder helpers (ibtoold) keep running between builds and keep
+# the SDKs and simulator runtimes they found when they started. After the SDKs of
+# their Xcode changed, an iOS build with a storyboard or xib then fails with
+# "iOS <version> Platform Not Installed". So the helpers of a changed Xcode are
+# quit; they start again when needed. Helpers of other Xcodes and users stay.
+ot_quit_ib_helpers() {  # <Xcode.app> ...
+    local pid cmd exe x n=0
+    (( $# )) || return 0
+    for pid in ${(f)"$(pgrep -U $UID -x ibtoold 2>/dev/null)"}; do
+        cmd=$(ps -o command= -p $pid 2>/dev/null) || continue
+        [[ $cmd == /*/ibtoold(| *) ]] || continue
+        exe=${${cmd%%/ibtoold*}:A}/ibtoold  # the program, with symlinks resolved
+        for x in "$@"; do
+            if [[ $exe == "${x:A}/Contents/Developer/usr/bin/ibtoold" ]]; then
+                kill -TERM $pid 2>/dev/null && (( ++n ))
+                break
+            fi
+        done
+    done
+    (( n == 0 )) || ot_info "quit $n Interface Builder helper(s) that still used the SDKs from before; they start again when needed"
+    return 0
 }
 
 # Sets both name entries of an Xcode's Info.plist (an empty display name removes
@@ -675,6 +703,7 @@ ot_apply() {
     OT_M=($new_m)
     ot_manifest_put
     ot_tx_commit
+    ot_quit_ib_helpers ${(k)OT_TX_XCODES}
     if [[ $mode == on || $mode == select ]]; then
         : > "$inst/.activated"
         ot_cleanup

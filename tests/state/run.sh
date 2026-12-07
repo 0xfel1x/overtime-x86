@@ -473,6 +473,34 @@ test_uninstall() {
     expect_eq "not set up" disabled "$(state)"
 }
 
+test_ib_helpers() {
+    reset_fixture
+    local own="$OT_HOST_XCODE/Contents/Developer/usr/bin/ibtoold" other="$T/Apps/Other Xcode.app/Contents/Developer/usr/bin/ibtoold" a b
+    running() { [[ $(ps -o stat= -p $1 2>/dev/null) == [^Z]* ]]; }
+    expect "setup succeeds" setup_as set1
+    mkdir -p "${own:h}" "${other:h}"
+    cp /bin/sleep "$own"
+    cp /bin/sleep "$other"
+    "$own" 120 & a=$!
+    "$other" 120 & b=$!
+    sleep 0.5
+    expect_in "off quits the helper of the switched Xcode" "Interface Builder helper" "$(ot off 2>&1)"
+    sleep 0.5
+    expect_not "helper of the switched Xcode gone after off" running $a
+    expect "helper of another Xcode kept" running $b
+    "$own" 120 & a=$!
+    sleep 0.5
+    expect "on" ot on
+    sleep 0.5
+    expect_not "helper of the switched Xcode gone after on" running $a
+    "$own" 120 & a=$!
+    sleep 0.5
+    [[ $(ot on 2>&1) != *"Interface Builder"* ]] && (( ++passed )) || fail_test "on without a change quit helpers"
+    expect "helper kept when nothing changed in Xcode" running $a
+    kill $a $b 2>/dev/null
+    wait $a $b 2>/dev/null
+}
+
 # The app reads "ot-sdk status --json" with App/Diagnosis.swift; decode every JSON
 # the tests kept with it, so the app and the command line see the same state.
 test_app_decodes() {
@@ -500,7 +528,7 @@ EOF
 }
 
 all=(setup foreign_links conflict_stops status fault_injection kill_and_repair concurrent failed_update
-     rollback legacy runtime_pairing xcode_update busy verify_mismatch report uninstall)
+     rollback legacy runtime_pairing xcode_update busy verify_mismatch report uninstall ib_helpers)
 selected=(${@:-$all})
 mkdir -p "$T"
 for test_name in $selected; do

@@ -111,7 +111,9 @@ morning:
 - **Off:** the switch in the Overtime window, or `ot-sdk off`, takes the SDK links out of
   your Xcode and restores the simulator runtime pairings Overtime set. Xcode then builds
   exactly as without Overtime, and so do `swiftc`, `swift build` and `xcodebuild` in the
-  Terminal. `ot-sdk on` brings the SDKs back. Restart Xcode after switching.
+  Terminal. `ot-sdk on` brings the SDKs back. Restart Xcode after switching. Xcode's
+  Interface Builder helpers (`ibtoold`) keep the SDKs they started with, so Overtime quits
+  those of the switched Xcode; they start again with the next build.
 - **The previous SDK:** a setup with a newer SDK keeps the set used before it.
   `ot-sdk rollback` (or **Use the Earlier SDK** in the repair window) goes back to it.
 - **Uninstall:** `ot-sdk uninstall` lists what it removes and asks first: Overtime's changes
